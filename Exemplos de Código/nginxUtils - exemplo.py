@@ -22,7 +22,8 @@ server {
 
 # Ao rodar esse código lembre-se de ter configurado todo o ambiente e com arquivos corretos para receber as configurações
 
-# Se rodar no linux ele irá editar o default.conf contino no sites-available, então cuidado!!
+# Se rodar no linux ele irá substituir o arquivo sites-available/default, então cuidado!!
+# Para usar outro arquivo: nc.set_conf_name('meusite')
 
 
 

@@ -26,7 +26,7 @@ O módulo Controlador NGINX é uma biblioteca Python projetada para facilitar o 
 
 ## Pré-requisitos
 
-- Python 3.x
+- Python 3.10 ou superior
 - NGINX instalado no sistema
 
 ## Observações
@@ -35,7 +35,7 @@ O módulo Controlador NGINX é uma biblioteca Python projetada para facilitar o 
 Se você está no Windows, é necessário que a pasta do NGINX versão 1.24.0 esteja localizada em `C:\Users\<Seu Usuário>\AppData\LocalLow\`. Isso permite que o módulo controle o NGINX corretamente no ambiente Windows.
 
 ### Adendo para usuários Linux
-No Linux, você deve especificar qual arquivo de configuração do NGINX deseja usar, caso não queira utilizar o arquivo `default.conf`. Isso é importante para garantir que as alterações sejam aplicadas corretamente ao arquivo desejado.
+No Linux, o controlador edita por padrão o arquivo `/etc/nginx/sites-available/default` e **substitui o conteúdo dele** na primeira configuração. Para usar outro arquivo, chame `nginx_controller.set_conf_name('meusite')` antes do `setup_nginx`. Lembre-se de que editar `/etc/nginx` e usar o `systemctl` normalmente exige rodar o script como root.
 ## Instalação do Pacote DMToolBox
 
 O módulo faz parte do pacote DMToolBox, que pode ser instalado via pip. Execute o seguinte comando no seu terminal:

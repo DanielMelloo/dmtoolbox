@@ -1,3 +1,49 @@
+# DMToolBox v0.2.0 Release Notes
+
+### Destaques
+- O módulo `nginxUtils` voltou a funcionar e a ser exportado (`from dmtoolbox import nginx_controller`), no Windows, Linux e macOS.
+- `import dmtoolbox` não executa mais comandos do sistema (antes rodava `netstat` para procurar porta livre).
+- `portTools` agora funciona em qualquer sistema operacional.
+- Suíte de testes automatizados e CI no GitHub Actions (Windows, Linux e macOS).
+
+### Novos Recursos
+- `LinuxNginxController.set_conf_name('meusite')` para escolher o arquivo de `sites-available`.
+- `run_command` agora também retorna o resultado do comando (`stdout`, `stderr`, `returncode`).
+- `find_script_dir` e `find_style_sheet_path` agora também retornam o caminho encontrado.
+- `dmtoolbox.__version__`.
+
+### Correções de Bugs
+- `nginxUtils`: o import quebrava fora do Windows (`USERPROFILE` inexistente); o controlador Linux passava o conteúdo da configuração no lugar do nome do arquivo e tentava abrir a pasta `sites-available` como arquivo; `create_default_nginx_config` falhava quando o `nginx.conf` não existia; `DEFAULT_DIRECTIVES_IP` tinha a chave `proxy_set_header` repetida (só o último header era verificado).
+- `portTools.find_port`: o hostname era passado no lugar da lista de portas preferidas.
+- `portTools.check_port_availability`: passa a detectar portas ocupadas em `0.0.0.0` e em sistemas sem `netstat`/`findstr`.
+- `genJsons.file_to_json`: agora retorna o objeto Python (dict/list), como dizia a documentação, e não o texto do arquivo.
+- `genJsons.update_variable_declaration_in_script`: aceita `NOME=valor` sem espaços e nomes com caracteres especiais.
+- `osFuncs.get_script_directory` / `DIR_PATH`: retornavam a pasta do pacote instalado, não a do script do usuário.
+- `osFuncs.write_file(..., overwrite=False)`: falhava se o arquivo ainda não existisse.
+- `osFuncs.verify_dependencies(to_verify='pkg')`: falhava sempre por causa do nome de importação do PyInstaller.
+- `fmfunc.find_style_sheet_path`: dava `NameError` se `find_script_dir` não tivesse sido chamada antes.
+- `numericFuncs.export_to_excel`: o nome padrão do arquivo usava a hora em que o pacote foi importado, não a hora da exportação.
+- `numericFuncs.createFile`: as opções de "novo nome" e "tentar novamente" perdiam a pasta de destino e geravam `.xlsx.xlsx`.
+- `numericFuncs.round_nf(method='trunc')`: falhava com números em notação científica (ex.: `1e-05`).
+- `numericFuncs.printMatrizNN`: `headers` como string (ex.: `'A B'`) quebrava.
+- `numericFuncs.plot_3d_function_and_arrows`: o comprimento das setas era aplicado duas vezes.
+- `numericFuncs.plot_and_compare`: não aceitava funções do numpy como `np.sin`.
+
+### Mudanças que podem exigir ajuste
+- Python 3.10 ou superior (o código já usava `match`, que não existe antes do 3.10).
+- `file_to_json` retorna dict/list em vez de string.
+- `find_port` retorna `None` quando não encontra porta; `find_port_internal` levanta `RuntimeError`.
+- `plot_and_compare` e `round_nf` levantam `ValueError` para entradas inválidas em vez de imprimir uma mensagem.
+- `LinuxNginxController.create_nginx_config(config_content, noconsole, conf_name=None)`: mesma ordem de parâmetros do Windows.
+
+### Manutenção
+- `setup.PY` renomeado para `setup.py`, `pyproject.toml` adicionado, `requirements.txt` convertido para UTF-8 e alinhado ao `setup.py`.
+- Pastas `build/`, `dist/` e `*.egg-info` removidas do repositório e adicionadas ao `.gitignore`.
+
+### Instruções de Atualização
+- Utilize o comando `pip install dmtoolbox --upgrade` para atualizar para a última versão.
+
+
 # DMToolBox v0.1.28.1 Release Notes
 
 ### Data de Lançamento

@@ -2,6 +2,8 @@ import os
 from datetime import datetime
 from collections import OrderedDict
 
+from .osFuncs import get_script_directory
+
 
 __all__ = ['get_folder_size', 
            'find_default_paths', 
@@ -12,6 +14,10 @@ __all__ = ['get_folder_size',
            'format_size',
            'format_date',
            ]
+
+# Preenchidas por find_script_dir() e find_style_sheet_path()
+GLOBAL_SCRIPT_DIR = None
+GLOBAL_STYLE_PATH = None
 
 
 def get_folder_size(folder_path):
@@ -36,7 +42,11 @@ def get_folder_size(folder_path):
         # Calcula o tamanho de todos os arquivos na pasta atual
         for filename in filenames:
             file_path = os.path.join(dirpath, filename)
-            total_size += os.path.getsize(file_path)
+            # Ignora links quebrados e arquivos que somem durante a contagem
+            try:
+                total_size += os.path.getsize(file_path)
+            except OSError:
+                pass
     
     return total_size
 
@@ -87,43 +97,61 @@ def find_default_paths():
 
 def find_script_dir():
     """
-    Encontra o diretório do script atual.
+    Encontra o diretório do script atual (o script principal que foi executado).
+
+    Retorno:
+    --------
+    - str ou None
+        - O diretório encontrado, ou None se ele não existir.
 
     Nota:
     -----
-    Esta função define uma variável global `GLOBAL_SCRIPT_DIR` que armazena o diretório do script atual.
+    Esta função também define a variável global `GLOBAL_SCRIPT_DIR` deste módulo.
     """
     global GLOBAL_SCRIPT_DIR
-    
-    script_dir = os.path.dirname(os.path.realpath(__file__))
+
+    script_dir = get_script_directory()
 
     if os.path.exists(script_dir):
         GLOBAL_SCRIPT_DIR = script_dir
-    else:
-        print(f"Erro: Diretório '{script_dir}' não encontrado")
+        return script_dir
+
+    print(f"Erro: Diretório '{script_dir}' não encontrado")
+    return None
 
 def find_style_sheet_path(file_name):
     """
-    Encontra o caminho para o arquivo de folha de estilo.
+    Encontra o caminho para o arquivo de folha de estilo, no diretório do script atual.
 
     Parâmetros:
     -----------
     - file_name: str
         - O nome do arquivo de folha de estilo.
 
+    Retorno:
+    --------
+    - str ou None
+        - O caminho do arquivo, ou None se ele não existir.
+
     Nota:
     -----
-    Esta função define uma variável global `GLOBAL_STYLE_PATH` que armazena o caminho para o arquivo de folha de estilo.
+    Esta função também define a variável global `GLOBAL_STYLE_PATH` deste módulo.
+    Se `find_script_dir()` ainda não foi chamada, ela é chamada automaticamente.
     """
     global GLOBAL_STYLE_PATH
-    global GLOBAL_SCRIPT_DIR
 
-    style_path = os.path.join(GLOBAL_SCRIPT_DIR, file_name)
+    script_dir = GLOBAL_SCRIPT_DIR or find_script_dir()
+    if script_dir is None:
+        return None
+
+    style_path = os.path.join(script_dir, file_name)
 
     if os.path.exists(style_path):
         GLOBAL_STYLE_PATH = style_path
-    else:
-        print(f"Erro: Arquivo '{file_name}' não encontrado no diretório '{GLOBAL_SCRIPT_DIR}'.")
+        return style_path
+
+    print(f"Erro: Arquivo '{file_name}' não encontrado no diretório '{script_dir}'.")
+    return None
 
 def get_file_size(file_path):
     """
@@ -181,17 +209,17 @@ def format_size(size):
 
 def format_date(timestamp):
     """
-    Formata um tamanho em bytes para uma string legível.
+    Formata um timestamp (segundos desde a época Unix) como data e hora legíveis.
 
     Parâmetros:
     -----------
-    - size: int
-        - O tamanho em bytes.
+    - timestamp: float
+        - O timestamp, como o retornado por os.path.getmtime().
 
     Retorno:
     --------
     - str
-        - O tamanho formatado como uma string legível.
+        - A data no formato 'AAAA-MM-DD HH:MM:SS'.
     """
 
     return datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
