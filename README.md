@@ -1,7 +1,8 @@
 ![GitHub repo size](https://img.shields.io/github/repo-size/DanielMelloo/dmtoolbox?style=for-the-badge)
 ![GitHub forks](https://img.shields.io/github/forks/DanielMelloo/dmtoolbox?style=for-the-badge)
-![Bitbucket open issues ](https://img.shields.io/bitbucket/issues/DanielMelloo/dmtoolbox?style=for-the-badge)
-![Bitbucket open pull requests ](https://img.shields.io/bitbucket/pr/DanielMelloo/dmtoolbox?style=for-the-badge)  
+![GitHub open issues](https://img.shields.io/github/issues/DanielMelloo/dmtoolbox?style=for-the-badge)
+![GitHub open pull requests](https://img.shields.io/github/issues-pr/DanielMelloo/dmtoolbox?style=for-the-badge)
+![Testes](https://img.shields.io/github/actions/workflow/status/DanielMelloo/dmtoolbox/tests.yml?branch=main&style=for-the-badge&label=testes)  
 
 
 # dmtoolbox
@@ -22,6 +23,7 @@
     - [Passo 1: Criação de um Ambiente Virtual (Opcional, mas Recomendado)](#passo-1-criação-de-um-ambiente-virtual-opcional-mas-recomendado)
     - [Passo 2: Instalação do Pacote dmtoolbox](#passo-2-instalação-do-pacote-dmtoolbox)
     - [Solução Alternativa: Instalação Manual das Dependências e Clonagem do Repositório](#solução-alternativa-instalação-manual-das-dependências-e-clonagem-do-repositório)
+  - [Rodando os Testes](#rodando-os-testes)
   - [Exemplos de Uso](#exemplos-de-uso)
   - [Contribuições](#contribuições)
   - [Autor](#autor)
@@ -54,7 +56,7 @@ Cada módulo traz um conjunto de funcionalidades específicas, detalhadas a segu
 ### [genJsons.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/genJsons.py)
 - Permite a conversão eficiente de dados para o formato JSON e vice-versa, além da atualização dinâmica de scripts com novos dados JSON.
 
-### [nginxDefaults.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/nginxDefaults.py)  e [nginxUtils.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/nnginxUtils.py) 
+### [nginxDefaults.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/nginxDefaults.py)  e [nginxUtils.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/nginxUtils.py) 
 - Proporcionam ferramentas para o gerenciamento detalhado de configurações do servidor NGINX, incluindo inicialização, parada, e verificação de status.
 
 ### [numericFuncs.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/numericFuncs.py)
@@ -64,7 +66,7 @@ Cada módulo traz um conjunto de funcionalidades específicas, detalhadas a segu
 - Contém utilitários para interações avançadas com o sistema operacional, como verificação de privilégios de administrador e manipulação de arquivos e diretórios.
 
 ### [portTools.py](https://github.com/DanielMelloo/dmtoolbox/blob/main/dmtoolbox/portTools.py)
-- Fornece métodos para verificar a disponibilidade de portas TCP/IP e selecionar portas disponíveis para aplicações.
+- Fornece métodos para verificar a disponibilidade de portas TCP/IP e selecionar portas disponíveis para aplicações. Funciona em qualquer sistema operacional.
 
 
 
@@ -74,7 +76,7 @@ Para instalar o pacote dmtoolbox de maneira eficiente e segura, siga os passos a
 
 ### Pré-Requisitos
 
-- Certifique-se de que o Python está instalado em seu sistema. O dmtoolbox é compatível com Python 3.6 ou superior.
+- Certifique-se de que o Python está instalado em seu sistema. O dmtoolbox é compatível com Python 3.10 ou superior, no Windows, Linux e macOS.
 - É recomendável ter o pip, o gerenciador de pacotes do Python, atualizado. Para atualizar o pip, execute o seguinte comando no terminal:
 ```bash
 python -m pip install --upgrade pip
@@ -115,6 +117,15 @@ pip install -r requirements.txt
 ```
 
 Em seguida, clone o repositório do GitHub ou baixe os arquivos do projeto diretamente para o seu ambiente de trabalho.
+
+
+## Rodando os Testes
+
+Para rodar os testes localmente, a partir da pasta do repositório:
+```bash
+pip install -e ".[test]"
+python -m pytest
+```
 
 
 ## Exemplos de Uso
