@@ -23,17 +23,22 @@
 
 
 
-import pandas as pd
+import inspect
+import os
+from datetime import datetime
+from decimal import Decimal, ROUND_DOWN
+from typing import TYPE_CHECKING
+
 import numpy as np
 from prettytable import PrettyTable
-from datetime import datetime
-import matplotlib.pyplot as plt
-import inspect
 
-if __package__ is None or __package__ == '':
-    from dmtoolbox.osFuncs import verify_dependencies
-else:
-    from .osFuncs import verify_dependencies
+from .osFuncs import verify_dependencies
+
+if TYPE_CHECKING:
+    import pandas
+
+# pandas e matplotlib são importados apenas dentro das funções que os usam,
+# para que "import dmtoolbox" continue rápido e funcione sem interface gráfica.
 
 # Functions
 __all__ = [
@@ -50,7 +55,8 @@ __all__ = [
     'plot_2d_function_and_compare',
     'plot_3d_function_and_arrows',
     'plot_and_compare',
-    'plot_2d_function_tlwa'
+    'plot_2d_function_tlwa',
+    'get_number_of_arguments',
 ]
 
 
@@ -73,7 +79,7 @@ def printMatrizNN (mat, headers='', transpose=True):
     Parâmetros:
     ----------
     - mat (list): A matriz a ser impressa.
-    - headers (str): Cabeçalho opcional para a tabela.
+    - headers (list ou str): Cabeçalho opcional para a tabela. Uma string é separada por espaços.
     - transpose (bool): Se True, transpõe a matriz antes de imprimir.
 
     Retorno:
@@ -104,8 +110,8 @@ def printMatrizNN (mat, headers='', transpose=True):
     if headers == '':
         table.header = False
         
-    elif headers != '':
-        table.field_names = headers
+    else:
+        table.field_names = headers.split() if isinstance(headers, str) else list(headers)
         
     if transpose:
         data = mat_transpose(mat)    
@@ -244,6 +250,9 @@ def mat_transpose(mat: list, method='np'):
         case 'zip':
             return list(map(list, zip(*mat)))
 
+        case _:
+            raise ValueError(f"Método de transposição desconhecido: {method}")
+
 
 # ====================== #
 #  Operações Matriciais  #
@@ -332,13 +341,18 @@ def round_nf(number=None, d_places=0, method='default', alt='default'):
                 
                 if d_places == 0:
                     return int(number)
-                
-                return float( str(number)[:str(number).find('.') + d_places+1] )
+
+                # Decimal evita erros de representação de float (ex.: 1e-05, 2.675)
+                step = Decimal(1).scaleb(-d_places)
+                return float(Decimal(str(number)).quantize(step, rounding=ROUND_DOWN))
             case 'noround':
                 return number
             
             case _:
                 raise ValueError(f"Unknown rounding method: {method}")
+
+    else:
+        raise ValueError(f"Unknown alt mode: {alt}")
 
 def count_d_places(number):
     """
@@ -358,7 +372,7 @@ def count_d_places(number):
     5
     """
 
-    number_str = str(number)
+    number_str = format(Decimal(str(number)), 'f')
     
     # Verificando se o número tem uma parte decimal
     if '.' in number_str:
@@ -374,14 +388,14 @@ def count_d_places(number):
 # ===================== #
 
 
-def createFile(dataFrame: pd.DataFrame, file_name, file_path='./', index=False):
+def createFile(dataFrame: 'pandas.DataFrame', file_name, file_path='./', index=False):
     """
     Cria um arquivo Excel a partir de um DataFrame do pandas.
 
     Parâmetros:
     ----------
     - dataFrame (pd.DataFrame): O DataFrame a ser exportado para o Excel.
-    - file_name (str): O nome do arquivo Excel.
+    - file_name (str): O nome do arquivo Excel (com ou sem a extensão .xlsx).
     - file_path (str): O caminho onde o arquivo será salvo.
     - index (bool): Se True, inclui o índice do DataFrame no arquivo Excel.
 
@@ -395,45 +409,43 @@ def createFile(dataFrame: pd.DataFrame, file_name, file_path='./', index=False):
     >>> createFile(df, 'output', './')
     True
     """
-    complete_name = file_path + file_name + '.xlsx'
-    try:    
+    if not file_name.lower().endswith('.xlsx'):
+        file_name += '.xlsx'
+    complete_name = os.path.join(file_path, file_name)
+
+    try:
         dataFrame.to_excel(complete_name, engine='openpyxl', index=index)
         return True
-        
+
     except PermissionError as e:
         error_message = str(e)
-        
-        if 'file is being used by another process' in error_message or 'Permission denied' in error_message:
-            print(f'\n\n AVISO: Permissão negada para sobrescrever o arquivo : \'{complete_name}\'.')
-            print('Verifique se o arquivo que está tentando criar já existe e está sendo utilizado por outro programa.')
-            print('Se não for o caso verifique se essa pasta foi definida com workspace trust, ', end='')
-            print ('para garantir que tem permissão para modificar arquivos.\n')
-            print(f'** Erro retornado: {error_message}  **\n\n')
-        
+
+        print(f'\n\n AVISO: Permissão negada para sobrescrever o arquivo : \'{complete_name}\'.')
+        print('Verifique se o arquivo que está tentando criar já existe e está sendo utilizado por outro programa.')
+        print('Se não for o caso verifique se essa pasta foi definida com workspace trust, ', end='')
+        print('para garantir que tem permissão para modificar arquivos.\n')
+        print(f'** Erro retornado: {error_message}  **\n\n')
+
+        while True:
             print('Opções:')
             print('1. Escolher um nome de arquivo diferente.')
-            print('2. Confirmar a substituição do arquivo existente (caso o arquivo não esteja mais sendo utilizado).')
+            print('2. Tentar novamente (caso o arquivo não esteja mais sendo utilizado).')
             print('3. Cancelar a operação.')
-            escolha = input('\nDigite o número da opção desejada: ')
-                  
+            escolha = input('\nDigite o número da opção desejada: ').strip()
+
             if escolha == '1':
                 novo_nome = input('Digite um novo nome de arquivo sem extensões: ')
-                createFile(dataFrame, (novo_nome + '.xlsx'), index=index)
-                
-                return True
-                
+                return createFile(dataFrame, novo_nome, file_path, index=index)
+
             elif escolha == '2':
-                createFile(dataFrame, file_name, index=index)
-                
-                return True
-            
+                return createFile(dataFrame, file_name, file_path, index=index)
+
             elif escolha == '3':
-                         
                 return False
-            else:
-                print('\nOpção inválida. Tente novamente.')
-  
-def export_to_excel(mat, path='./', caption=None, transpose = False, headers=None, file_name='test-'+datetime.now().strftime("%Y-%m-%d_%H-%M-%S")):
+
+            print('\nOpção inválida. Tente novamente.\n')
+
+def export_to_excel(mat, path='./', caption=None, transpose = False, headers=None, file_name=None):
     """
     Exporta uma matriz para um arquivo Excel.
 
@@ -444,7 +456,7 @@ def export_to_excel(mat, path='./', caption=None, transpose = False, headers=Non
     - caption (str): Legenda opcional para o arquivo Excel.
     - transpose (bool): Se True, transpõe a matriz antes da exportação.
     - headers (list): Cabeçalhos personalizados para as colunas.
-    - file_name (str): O nome do arquivo Excel.
+    - file_name (str): O nome do arquivo Excel. Se omitido, usa 'test-' + data e hora atuais.
 
     Retorno:
     --------
@@ -457,44 +469,27 @@ def export_to_excel(mat, path='./', caption=None, transpose = False, headers=Non
     True
     """
     if not verify_dependencies(NUMERIC_DEPENDENCIES):
-        return  # Alguma dependência está faltando, então a função termina aqui
-    
+        return False  # Alguma dependência está faltando
+
+    import pandas as pd
+
+    if file_name is None:
+        file_name = 'test-' + datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+    df = pd.DataFrame(mat)
     if transpose:
-        df = pd.DataFrame(mat).T
-    else:
-        df = pd.DataFrame(mat)
-        
+        df = df.T
+
     # Definir cabeçalhos personalizados se fornecidos
     if headers is not None:
         df.columns = headers
-    
+
     # Se uma legenda foi fornecida, aplicar estilo e definir a legenda
     if caption:
-        styler = df.style
-        if caption:
-            styler = styler.set_caption(caption)
+        styler = df.style.set_caption(caption).set_properties(**{'text-align': 'center'})
+        return createFile(styler, file_name, path)
 
-        styler = styler.set_properties(**{'text-align': 'center'})
-        
-        
-    
-    # Exportação do DataFrame para um arquivo Excel
-    while True:
-        
-        try:
-            if caption:
-                return createFile(styler, file_name, path)
-            elif not caption:
-                return createFile(df, file_name, path)
-
-            break
-        
-        except Exception as e:
-            
-            print(f'\nErro ao salvar o arquivo: {e}')
-            input('\nNão é possível sobrescrever o arquivo! Feche o arquivo caso esteja aberto e tente novamente...\n')
-    
-    pass
+    return createFile(df, file_name, path)
 
 
 # ================ #
@@ -536,6 +531,8 @@ def plot_2d_function_tlwa(y, y_prime, x_points, y_points, directions=True, show_
     >>> y_points = [y(x) for x in x_points]
     >>> plot_2d_function_tlwa(y, y_prime, x_points, y_points)
     """
+    import matplotlib.pyplot as plt
+
     x_range = np.linspace(min(x_points)-x_margin, max(x_points)+x_margin, 400)
     y_val = y(x_range)
     
@@ -599,6 +596,8 @@ def plot_2d_function_and_compare(ydx, x_range, x_points, y_points, angles, arrow
     >>> angles = [np.pi/3, np.pi/4]
     >>> plot_2d_function_and_compare(ydx, x_range, x_points, y_points, angles)
     """
+    import matplotlib.pyplot as plt
+
     x_values = np.linspace(x_range[0], x_range[1], 400)
     y_values = [ydx(x) for x in x_values]
 
@@ -670,6 +669,8 @@ def plot_3d_function_and_arrows(ydx, x_range, y_range, x_points, y_points, z_poi
     >>> angles = [np.pi/3, np.pi/4]
     >>> plot_3d_function_and_arrows(ydx, x_range, y_range, x_points, y_points, z_points, angles)
     """
+    import matplotlib.pyplot as plt
+
     fig = plt.figure()
     ax = fig.add_subplot(111, projection='3d')
 
@@ -682,7 +683,7 @@ def plot_3d_function_and_arrows(ydx, x_range, y_range, x_points, y_points, z_poi
     z_grid = ydx(x_grid, y_grid)
 
     # Plotar a superfície
-    surf = ax.plot_surface(x_grid, y_grid, z_grid, cmap='viridis', edgecolor='none', alpha=0.7)
+    ax.plot_surface(x_grid, y_grid, z_grid, cmap='viridis', edgecolor='none', alpha=0.7)
 
     # Para cada ponto e ângulo dados, plotar uma seta
     for xi, yi, zi, angle in zip(x_points, y_points, z_points, angles):
@@ -690,8 +691,8 @@ def plot_3d_function_and_arrows(ydx, x_range, y_range, x_points, y_points, z_poi
         angle_rad = angle if rad else np.deg2rad(angle)
 
         # Calcular o vetor direção normalizado (comprimento 1)
-        u = np.cos(angle_rad) * arrow_length
-        v = np.sin(angle_rad) * arrow_length
+        u = np.cos(angle_rad)
+        v = np.sin(angle_rad)
         w = 0  # Sem componente vertical para as setas
 
         # Plotar a seta usando quiver
@@ -758,7 +759,7 @@ def plot_and_compare(ydx, x_range, x_points, y_points, angles, arrow_length=0.2,
                                            rad=rad
         )
     
-    return print ('Função inválida utilziada')
+    raise ValueError('Função inválida: ydx deve receber 1 argumento (2D) ou 2 argumentos (3D).')
 
 def get_number_of_arguments(func):
     """
@@ -779,6 +780,10 @@ def get_number_of_arguments(func):
     >>> get_number_of_arguments(func)
     3
     """
+    # Funções do numpy (np.sin, np.add...) não têm assinatura inspecionável
+    if isinstance(func, np.ufunc):
+        return func.nin
+
     sig = inspect.signature(func)
     return len(sig.parameters)
 

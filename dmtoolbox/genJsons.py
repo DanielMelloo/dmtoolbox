@@ -28,7 +28,7 @@ def file_to_json(file_path):
     """
     try:
         with open(file_path, 'r', encoding='utf-8') as file:
-            return file.read()
+            return json.load(file)
     except Exception as e:
         print(f"Erro ao ler o arquivo {file_path}: {e}")
         return None
@@ -98,7 +98,7 @@ def update_variable_declaration_in_script(file_path, script_path, variable_name)
 
         # Substitui a declaração da variável no script
         updated_lines = []
-        variable_pattern = re.compile(f'^{variable_name} =')
+        variable_pattern = re.compile(rf'^{re.escape(variable_name)}\s*=(?!=)')
         for line in lines:
             if variable_pattern.match(line):
                 updated_lines.append(new_declaration)

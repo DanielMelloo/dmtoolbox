@@ -1,13 +1,4 @@
-
-if __package__ is None or __package__ == '':
-    from dmtoolbox.portTools import AVAILABLE_PORT, setup_available_port
-else:
-    from .portTools import AVAILABLE_PORT, setup_available_port
-
 __all__ = ['NGINX_WIN_DEFAULT', 'NGINX_UTIL']
-
-
-AVAILABLE_PORT = setup_available_port()
 
 
 NGINX_WIN_DEFAULT = """

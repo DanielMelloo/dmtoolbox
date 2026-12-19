@@ -4,28 +4,17 @@ import platform
 import os
 import re
 
-    
-if __package__ is None or __package__ == '':
-    from dmtoolbox.portTools import AVAILABLE_PORT
-    from dmtoolbox.nginxDefaults import NGINX_WIN_DEFAULT
-    
-else:
-    from .portTools import AVAILABLE_PORT 
-    from .nginxDefaults import NGINX_WIN_DEFAULT  
-    # from .osFuncs import *
-    
+from .nginxDefaults import NGINX_WIN_DEFAULT
+
+
 # Objects
 __all__ = ['nginx_controller']
-
 
 # Variables
 __all__ += ['DEFAULT_DIRECTIVES_EX1', 'DEFAULT_DIRECTIVES_IP', 'DEFAULT_NGINX_CONTENT_IP', 'DEFAULT_NGINX_CONTENT_EX1']
 
-
 # Classes
 __all__ += ['NginxController', 'WindowsNginxController', 'LinuxNginxController']
-
-
 
 
 DEFAULT_DIRECTIVES_EX1 = {
@@ -34,16 +23,16 @@ DEFAULT_DIRECTIVES_EX1 = {
     'proxy_pass': lambda value: value.startswith('http://127.0.0.1:'),
     'proxy_set_header Host': '$host',
     'proxy_set_header X-Real-IP': '$remote_addr',
-    'proxy_set_header X-Forwarded-For': '$proxy_add_x_forwarded_for',       
+    'proxy_set_header X-Forwarded-For': '$proxy_add_x_forwarded_for',
     'proxy_set_header X-Forwarded-Proto': '$scheme',
 }
 
 DEFAULT_DIRECTIVES_IP = {
     'listen': '80',
-    'proxy_pass':lambda value: value.startswith('http://localhost:'),
-    'proxy_set_header' : 'Host $host;',
-    'proxy_set_header' : 'X-Real-IP $remote_addr;',
-    'proxy_set_header' : 'X-Forwarded-For $proxy_add_x_forwarded_for;',
+    'proxy_pass': lambda value: value.startswith('http://localhost:'),
+    'proxy_set_header Host': '$host',
+    'proxy_set_header X-Real-IP': '$remote_addr',
+    'proxy_set_header X-Forwarded-For': '$proxy_add_x_forwarded_for',
 }
 
 DEFAULT_NGINX_CONTENT_IP = """
@@ -57,7 +46,7 @@ DEFAULT_NGINX_CONTENT_IP = """
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         }
-    }    
+    }
 """
 
 DEFAULT_NGINX_CONTENT_EX1 = """
@@ -74,10 +63,18 @@ DEFAULT_NGINX_CONTENT_EX1 = """
     }
 """
 
+TAG_INIT = '#  Nginx DMtools Init  #'
+TAG_END = '#  Nginx DMtools End  #'
+_SPACER_INIT = '    # ==================== #\n'
+_SPACER_END = '    # =================== #\n'
+
 
 class NginxController(ABC):
     """
     Classe abstrata responsável por definir operações comuns e a interface para controle do servidor NGINX em diferentes sistemas operacionais.
+
+    A configuração gerenciada pelo dmtoolbox fica entre as tags '#  Nginx DMtools Init  #' e
+    '#  Nginx DMtools End  #' dentro do arquivo apontado por NGINX_CONF_PATH.
 
     Atributos:
     -----------
@@ -87,36 +84,75 @@ class NginxController(ABC):
         - Determina se o servidor NGINX deve operar em modo silencioso, sem logar mensagens excessivas.
     - FOUND_DIRECTIVES : dict
         - Armazena as diretivas encontradas durante a verificação da configuração do NGINX.
+    - NGINX_CONF_PATH : str
+        - Caminho do arquivo de configuração editado pelo controlador.
     """
     CONSOLE_OUT_ALL = False
     QUIET_NGINX = False
     FOUND_DIRECTIVES = {}
+    NGINX_CONF_PATH = ''
+
+    # ------------------------------------------------------------------ #
+    #  Utilidades internas                                                #
+    # ------------------------------------------------------------------ #
+
+    def _verbose(self, noconsole):
+        return not noconsole or self.CONSOLE_OUT_ALL
+
+    @staticmethod
+    def _tagged_block(config_content):
+        """Retorna as linhas do bloco de configuração delimitado pelas tags do dmtoolbox."""
+        content = config_content if config_content.endswith('\n') else config_content + '\n'
+        return [
+            _SPACER_INIT,
+            f'    {TAG_INIT}\n',
+            _SPACER_INIT,
+            '\n',
+            content,
+            '\n',
+            _SPACER_END,
+            f'    {TAG_END}\n',
+            _SPACER_END,
+        ]
+
+    @staticmethod
+    def _is_spacer(line):
+        return line.strip().startswith('# ===') and line.strip().endswith('#')
+
+    def _read_lines(self):
+        with open(self.NGINX_CONF_PATH, 'r', encoding='utf-8') as conf_file:
+            return conf_file.readlines()
+
+    def _write_lines(self, lines):
+        os.makedirs(os.path.dirname(self.NGINX_CONF_PATH) or '.', exist_ok=True)
+        with open(self.NGINX_CONF_PATH, 'w', encoding='utf-8') as conf_file:
+            conf_file.writelines(lines)
+
+    # ------------------------------------------------------------------ #
+    #  Operações comuns                                                   #
+    # ------------------------------------------------------------------ #
 
     def restart_nginx(self, noconsole=True):
         """
-        Reinicia o servidor NGINX, parando e iniciando o serviço novamente. Utiliza os métodos abstratos 'stop_nginx' e 'start_nginx'.
+        Reinicia o servidor NGINX, parando e iniciando o serviço novamente.
 
         Parâmetros:
         -----------
         - noconsole : bool, opcional
             - Define se as saídas para o console devem ser suprimidas. O padrão é True.
-
-        Retorno:
-        --------
-        - None
         """
-        if not noconsole or self.CONSOLE_OUT_ALL:
+        if self._verbose(noconsole):
             print("Iniciando processo de reinicialização do servidor de proxy reverso...")
 
         if self.is_nginx_running():
             self.stop_nginx()
-            
+
         self.start_nginx()
-        
-        if not noconsole or self.CONSOLE_OUT_ALL:
+
+        if self._verbose(noconsole):
             print("Processo de reinicialização do servidor de proxy reverso finalizado com sucesso...")
 
-    def is_nginx_configured(self, directives={}):
+    def is_nginx_configured(self, directives=None):
         """
         Verifica se o servidor NGINX está configurado com as diretivas especificadas.
 
@@ -128,19 +164,12 @@ class NginxController(ABC):
         Retorno:
         --------
         - bool
-            - Retorna True se todas as diretivas especificadas estiverem corretamente configuradas, False caso contrário.
-        """        
+            - True se todas as diretivas especificadas estiverem corretamente configuradas, False caso contrário.
+        """
+        self.FOUND_DIRECTIVES = self.check_nginx_config(directives or {})
+        return all(self.FOUND_DIRECTIVES.values())
 
-        self.FOUND_DIRECTIVES = self.check_nginx_config(directives)
-        
-        # Verifica se todas as configurações necessárias foram encontradas
-        if all(self.FOUND_DIRECTIVES.values()):
-            return True
-        
-        else:
-            return False
-    
-    def is_actual_Config_iquals_expected(self, expected_config, path_file):
+    def is_actual_config_equals_expected(self, expected_config, path_file):
         """
         Compara o conteúdo atual de um arquivo de configuração do NGINX com uma configuração esperada.
 
@@ -154,918 +183,449 @@ class NginxController(ABC):
         Retorno:
         --------
         - bool
-            - Retorna True se o conteúdo do arquivo corresponder à configuração esperada, False caso contrário.
-        """        
-        
+            - True se o conteúdo do arquivo corresponder à configuração esperada, False caso contrário.
+        """
         try:
-            with open(path_file, 'r') as file:
-                content = file.read()
-                return content.strip() == expected_config.strip()
+            with open(path_file, 'r', encoding='utf-8') as file:
+                return file.read().strip() == expected_config.strip()
         except FileNotFoundError:
             print(f"O arquivo '{path_file}' não foi encontrado.")
             return False
-        except Exception as e:
+        except OSError as e:
             print(f"Ocorreu um erro ao ler o arquivo '{path_file}': {e}")
             return False
-        
-    @abstractmethod
-    def start_nginx(self):
-        """
-        Inicia o servidor NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
 
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def stop_nginx(self):
-        """
-        Para o servidor NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def is_nginx_running(self):
-        """
-        Verifica se o servidor NGINX está em execução. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o NGINX estiver em execução, False caso contrário.
-        """
-        pass
-
-    @abstractmethod
-    def is_nginx_blank_config(self):
-        """
-        Verifica se o arquivo de configuração do NGINX está em branco. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o arquivo de configuração estiver em branco, False caso contrário.
-        """
-        pass
-
-    @abstractmethod
-    def create_nginx_config(self):
-        """
-        Cria ou atualiza a configuração do servidor NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def create_default_nginx_config(self):
-        """
-        Cria uma configuração padrão para o servidor NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def is_nginx_default_config(self):
-        """
-        Verifica se o servidor NGINX está utilizando a configuração padrão. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - bool
-            - Retorna True se a configuração atual for a padrão, False caso contrário.
-        """
-        pass
-
-    @abstractmethod
-    def setup_nginx(self):
-        """
-        Configura o servidor NGINX com parâmetros específicos. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def update_nginx_config(self):
-        """
-        Atualiza a configuração do servidor NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - None
-        """
-        pass
-
-    @abstractmethod
-    def find_tag_indices(self):
-        """
-        Localiza índices de tags específicas dentro do arquivo de configuração do NGINX. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - tuple
-            - Retorna um par de índices (início, fim) das tags especificadas, ou (None, None) se as tags não forem encontradas.
-        """
-        pass
-
-    @abstractmethod
-    def check_nginx_config(self):
-        """
-        Verifica a configuração do servidor NGINX contra um conjunto de diretivas especificadas. Deve ser implementado por subclasses específicas do sistema operacional.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-
-        Retorno:
-        --------
-        - dict
-            - Retorna um dicionário indicando o status da verificação para cada diretiva especificada.
-        """
-        pass
-    
-    
-class WindowsNginxController(NginxController):
-    """
-    Controlador específico para a gestão do NGINX no ambiente Windows. Esta classe estende NginxController,
-    fornecendo implementações concretas para iniciar, parar e verificar o status do NGINX, além de gerenciar
-    a configuração do servidor no Windows.
-    """
-    # MODIFY
-    # Estou setando o caminho aqui na pasta do projeto, mas ao levar pra prod modificar para standard
-    
-    NGINX_ROOT_PATH = os.path.join(os.getenv('USERPROFILE'), 'AppData', 'LocalLow', 'nginx-1.24.0')
-    NGINX_CONF_PATH = os.path.join(NGINX_ROOT_PATH, 'conf', 'nginx.conf')
-    
-
-    def start_nginx(self, noconsole=True):
-        """
-        Inicia o servidor NGINX no Windows. Se o servidor já estiver rodando, a função retorna sem tomar nenhuma ação.
-        
-        Parâmetros:
-        -----------
-        - noconsole : bool, opcional
-            - Define se a saída do console deve ser suprimida. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o servidor NGINX for iniciado com sucesso, False em caso de falha.
-        """
-        if self.is_nginx_running():
-            return
-        
-        if not noconsole or self.CONSOLE_OUT_ALL:
-            print("Iniciando servidor de proxy reverso...")
-        
-        nginx_exe_path = os.path.join(self.NGINX_ROOT_PATH, 'nginx.exe')
-        nginx_command = f'"{nginx_exe_path}"'
-
-        try:
-            subprocess.Popen(nginx_command, cwd=self.NGINX_ROOT_PATH)
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Servidor de proxy reverso iniciado com sucesso na porta {AVAILABLE_PORT}")
-            return True
-        except Exception as e:
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Erro ao iniciar o Nginx: {e}")
-            return False
-
-    def stop_nginx(self, noconsole=True):
-        """
-        Para o servidor NGINX no Windows, enviando um comando de término específico do sistema.
-        
-        Parâmetros:
-        -----------
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante o encerramento devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        if not self.is_nginx_running():
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Nginx não está rodando.")
-            return
-        
-        if not noconsole or self.CONSOLE_OUT_ALL:
-            print("Encerrando servidor de proxy reverso...")
-
-        nginx_command = 'taskkill /F /IM nginx.exe'
-
-        try:
-            subprocess.run(nginx_command, shell=True, check=True)
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Servidor de proxy reverso encerrado com sucesso")
-        except subprocess.CalledProcessError as e:
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Erro ao encerrar o Nginx: {e}")
-
-    def is_nginx_running(self):
-        """
-        Verifica se o NGINX está atualmente rodando no Windows, examinando a lista de processos ativos.
-        
-        Parâmetros:
-        -----------
-        - Nenhum
-        
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o NGINX estiver rodando, False caso contrário.
-        """
-        try:
-            output = subprocess.check_output('tasklist', shell=True, text=True)
-            return 'nginx.exe' in output
-        except subprocess.CalledProcessError:
-            return False
+    # Nome antigo, mantido por compatibilidade
+    is_actual_Config_iquals_expected = is_actual_config_equals_expected
 
     def is_nginx_blank_config(self):
         """
-        Verifica se o arquivo de configuração do NGINX está vazio no Windows.
-        
-        Parâmetros:
-        -----------
-        - Nenhum
-        
+        Verifica se o arquivo de configuração do NGINX está vazio (ou não existe).
+
         Retorno:
         --------
         - bool
-            - Retorna True se o arquivo de configuração estiver vazio, False caso contrário.
+            - True se o arquivo de configuração estiver vazio ou não existir, False caso contrário.
         """
         try:
-            with open(self.NGINX_CONF_PATH, 'r') as conf_file:
+            with open(self.NGINX_CONF_PATH, 'r', encoding='utf-8') as conf_file:
                 return not conf_file.read().strip()
         except FileNotFoundError:
             return True
-        except Exception as e:
+        except OSError as e:
             print(f"Erro ao verificar o arquivo de configuração: {e}")
             return False
 
-    def create_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
+    def find_tag_indices(self, tag_init=TAG_INIT, tag_end=TAG_END):
         """
-        Cria ou atualiza o arquivo de configuração do NGINX no Windows com um novo conteúdo.
-        
-        Parâmetros:
-        -----------
-        - config_content : str
-            - Conteúdo de configuração para ser escrito no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a criação da configuração devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        format_init_spacement ='    # ==================== #\n'
-        format_end_spacement  ='    # =================== #\n'
-        
-        if self.is_nginx_blank_config():
-            self.create_default_nginx_config()
+        Localiza os índices (linhas) das tags de início e fim da configuração personalizada.
 
-        try:
-            with open(self.NGINX_CONF_PATH, 'r') as conf_file:
-                content = conf_file.readlines()
-
-            http_block_end_index = None
-            for i, line in enumerate(content[::-1]):  # Procura de trás para frente
-                if '}' in line:
-                    http_block_end_index = len(content) - i - 1  # Calcula o índice correto
-                    break
-
-            if http_block_end_index is not None:
-                # Insere o novo conteúdo antes do último fechamento de bloco '}'
-                new_content = content[:http_block_end_index] + [
-                    format_init_spacement,
-                    "    #  Nginx DMtools Init  #\n",
-                    f'{format_init_spacement}\n',
-                    config_content + '\n',
-                    f'\n{format_end_spacement}',
-                    "    #  Nginx DMtools End  #\n",
-                    f'{format_end_spacement}\n',
-                ] + content[http_block_end_index:]
-                
-                # Sobrescreve o arquivo com o conteúdo atualizado
-                with open(self.NGINX_CONF_PATH, 'w') as conf_file:
-                    conf_file.writelines(new_content)
-
-                if not noconsole or self.CONSOLE_OUT_ALL:
-                    print(f"Configuração personalizada adicionada com sucesso ao arquivo '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows.")
-        except IOError as e:
-            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows: {e}")
-
-    def create_default_nginx_config(self):
-        """
-        Cria uma configuração padrão para o servidor NGINX no Windows, caso nenhuma configuração personalizada seja fornecida.
-        
-        Parâmetros:
-        -----------
-        - Nenhum
-        
-        Retorno:
-        --------
-        - None
-        """
-        try:
-            with open(self.NGINX_CONF_PATH, 'r+') as conf_file:
-                conf_file.write(NGINX_WIN_DEFAULT)
-
-        except IOError as e:
-            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows: {e}")
-            
-    def is_nginx_default_config(self):
-        """
-        Verifica se o arquivo de configuração do NGINX no Windows corresponde à configuração padrão.
-        
-        Parâmetros:
-        -----------
-        - Nenhum
-        
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o arquivo de configuração atual é o padrão, False caso contrário.
-        """
-        return self.is_actual_Config_iquals_expected(NGINX_WIN_DEFAULT, self.NGINX_CONF_PATH)
-
-    def setup_nginx(self, directives=DEFAULT_DIRECTIVES_EX1, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):  
-        """
-        Configura o servidor NGINX no Windows com diretivas específicas, substituindo ou atualizando a configuração existente.
-        
-        Parâmetros:
-        -----------
-        - directives : dict
-            - Dicionário contendo as diretivas de configuração do NGINX e seus respectivos valores.
-        - config_content : str
-            - Conteúdo de configuração para ser escrito no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a configuração devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        # MODIFY
-        # AQUI Estou setando o create, mas é necessario fazer a tratativa caso o usuario tenha configs no nginx
-
-        if not self.is_nginx_configured(directives):
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("\nConfigurando servidor de proxy reverso...")
-                
-            if nginx_controller.is_nginx_blank_config():
-                self.create_nginx_config(config_content)
-                
-            elif self.is_nginx_default_config():
-                self.create_nginx_config(config_content)
-            
-            elif not all(index is not None for index in self.find_tag_indices()):
-                self.create_nginx_config(config_content)
-                
-            else:
-                self.update_nginx_config(config_content)
-            
-            self.stop_nginx()
-            
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Servidor de proxy reverso configurado com sucesso.")
-        
-        self.start_nginx()
-
-    def update_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
-        """
-        Atualiza a configuração do servidor NGINX no Windows com novo conteúdo, mantendo configurações personalizadas existentes.
-        
-        Parâmetros:
-        -----------
-        - config_content : str
-            - Novo conteúdo de configuração para ser adicionado ou atualizado no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a atualização devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        format_init_spacement ='    # ==================== #\n'
-        format_end_spacement  ='    # =================== #\n'
-        start_index, end_index = self.find_tag_indices()
-
-        if start_index is not None and end_index is not None:
-            try:
-                with open(self.NGINX_CONF_PATH, 'r') as conf_file:
-                    content_lines = conf_file.readlines()
-
-                updated_content = content_lines[:start_index + 1] + [format_init_spacement] + ['\n'] + [config_content] + ['\n'*2] + [format_end_spacement] + content_lines[end_index:]
-                # Sobrescrever arquivo com novo conteúdo
-                with open(self.NGINX_CONF_PATH, 'w') as conf_file:
-                    conf_file.writelines(updated_content)
-
-                if not noconsole or self.CONSOLE_OUT_ALL:
-                    print(f"Configuração personalizada atualizada com sucesso no arquivo '{os.path.basename(self.NGINX_CONF_PATH)}'.")
-            except IOError as e:
-                print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}': {e}")
-        else:
-            print("As tags de início e fim da configuração personalizada não foram encontradas.")
-
-    def find_tag_indices(self, tag_init='#  Nginx DMtools Init  #', tag_end='#  Nginx DMtools End  #'):
-        """
-        Atualiza a configuração do servidor NGINX no Windows com novo conteúdo, mantendo configurações personalizadas existentes.
-        
-        Parâmetros:
-        -----------
-        - config_content : str
-            - Novo conteúdo de configuração para ser adicionado ou atualizado no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a atualização devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        try:
-            with open(self.NGINX_CONF_PATH, 'r') as conf_file:
-                content_lines = conf_file.readlines()
-
-            start_index = None
-            end_index = None
-
-            # Encontrar índices das tags
-            for i, line in enumerate(content_lines):
-                if tag_init in line:
-                    start_index = i
-                elif tag_end in line:
-                    end_index = i
-                    break
-
-            return start_index, end_index
-        except IOError as e:
-            print(f"Erro ao procurar as tags no arquivo '{os.path.basename(self.NGINX_CONF_PATH)}': {e}")
-            return None, None
-
-    def check_nginx_config(self, directives={}):
-        """
-        Verifica se as diretivas específicas estão presentes e corretamente configuradas no arquivo de configuração do NGINX no Windows.
-        
-        Parâmetros:
-        -----------
-        - directives : dict
-            - Dicionário das diretivas de configuração para verificar, com suas respectivas regras de validação ou valores esperados.
-            
-        Retorno:
-        --------
-        - dict
-            - Dicionário com os resultados das verificações para cada diretiva, indicando True para configurações corretas e False para incorretas.
-        """
-        nginx_conf_path = self.NGINX_CONF_PATH
-        
-        # Retorna um dicionário com os resultados das verificações para cada diretiva
-        directive_results = {directive: False for directive in directives}
-        
-        if not os.path.exists(nginx_conf_path):
-            print(f"O arquivo de configuração '{nginx_conf_path}' não foi encontrado.")
-            return directive_results
-        
-        start_checking = False  # Flag para começar a verificar após encontrar a seção IP Redefiner
-
-        try:
-            with open(nginx_conf_path, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    
-                    # Verifica se chegou na seção IP Redefiner
-                    if '#  Nginx DMtools Init  #' in line:
-                        start_checking = True
-                        continue  # Pula para a próxima iteração para não processar a linha da seção
-                    
-                    if start_checking:
-                        for directive, expected_value in directives.items():
-                            if directive in line:
-                                # Extrai o argumento da linha que contém a diretiva
-                                match = re.search(rf'{directive}\s+([^;]+)', line)
-                                if match:
-                                    argument = match.group(1)
-                                    # Verifica se o valor esperado é uma função de validação
-                                    if callable(expected_value):
-                                        directive_results[directive] = expected_value(argument)
-                                    else:
-                                        # Compara o argumento extraído com o valor esperado
-                                        directive_results[directive] = (argument == expected_value)
-                                        
-                    if '#  Nginx DMtools End  #' in line:
-                        break
-
-                    
-        except IOError as e:
-            print(f"Erro ao ler o arquivo de configuração: {e}")
-        
-        return directive_results
-
-
-    
-class LinuxNginxController(NginxController):
-    """
-    Controla a configuração e gerenciamento do servidor NGINX em ambientes Linux.
-    """
-    NGINX_ROOT_PATH = '/etc/nginx'
-    NGINX_CONF_PATH = os.path.join(NGINX_ROOT_PATH, 'sites-available')
-    
-    def start_nginx(self, noconsole=True):
-        """
-        Inicia o servidor NGINX utilizando o systemctl no Linux.
-
-        Parâmetros:
-        -----------
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a inicialização devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        if self.is_nginx_running():
-            return
-        if not noconsole or self.CONSOLE_OUT_ALL:
-            print("Iniciando servidor de proxy reverso...")
-        nginx_command = 'systemctl start nginx'
-        try:
-            subprocess.run(nginx_command, shell=True, check=True)
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Servidor de proxy reverso iniciado com sucesso.")
-        except subprocess.CalledProcessError as e:
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Erro ao iniciar o Nginx: {e}")
-
-    def stop_nginx(self, noconsole=True):
-        """
-        Para o servidor NGINX utilizando o systemctl no Linux.
-
-        Parâmetros:
-        -----------
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a parada devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        if not self.is_nginx_running():
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Nginx não está rodando.")
-            return
-        if not noconsole or self.CONSOLE_OUT_ALL:
-            print("Encerrando servidor de proxy reverso...")
-        nginx_command = 'systemctl stop nginx'
-        try:
-            subprocess.run(nginx_command, shell=True, check=True)
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Servidor de proxy reverso encerrado com sucesso")
-        except subprocess.CalledProcessError as e:
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Erro ao encerrar o Nginx: {e}")
-
-    def is_nginx_running(self):
-        """
-        Verifica se o servidor NGINX está em execução no Linux.
-
-        Parâmetros:
-        -----------
-        - Nenhum
-        
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o NGINX estiver em execução, False caso contrário.
-        """
-        try:
-            output = subprocess.check_output("pgrep nginx", shell=True)
-            return bool(output)
-        except subprocess.CalledProcessError:
-            return False
-
-    def is_nginx_blank_config(self, conf_name='default'):
-        """
-        Verifica se o arquivo de configuração do NGINX especificado está em branco no Linux.
-
-        Parâmetros:
-        -----------
-        - conf_name : str, opcional
-            - Nome do arquivo de configuração a ser verificado. Por padrão, é 'default'.
-            
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o arquivo de configuração estiver em branco, False caso contrário.
-        """
-        conf_path = os.path.join(self.NGINX_CONF_PATH, conf_name)
-        try:
-            with open(conf_path, 'r') as conf_file:
-                content = conf_file.read().strip()
-                return not content
-        except FileNotFoundError:
-            return True
-        except Exception as e:
-            print(f"Erro ao verificar o arquivo de configuração '{conf_name}': {e}")
-            return False
-
-    def create_nginx_config(self, conf_name='default', config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
-        """
-        Cria ou atualiza um arquivo de configuração do NGINX com o conteúdo especificado no Linux.
-
-        Parâmetros:
-        -----------
-        - conf_name : str
-            - Nome do arquivo de configuração a ser criado ou atualizado.
-        - config_content : str
-            - Conteúdo de configuração para ser escrito no arquivo.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a criação ou atualização devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """
-        conf_path = os.path.join(self.NGINX_CONF_PATH, conf_name)
-        try:
-            with open(conf_path, 'w') as conf_file:
-                conf_file.write(config_content)
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print(f"Configuração personalizada adicionada com sucesso ao arquivo '{conf_name}' no Linux.")
-        except IOError as e:
-            print(f"Erro ao modificar a configuração '{conf_name}' no Linux: {e}")
-
-    def create_default_nginx_config(self):
-        """
-        Cria uma configuração padrão para o servidor NGINX no Linux, caso nenhuma configuração personalizada seja fornecida.
-        
-        Parâmetros:
-        -----------
-        - Nenhum
-        
-        Retorno:
-        --------
-        - None
-        """
-        try:
-            with open(self.NGINX_CONF_PATH, 'r+') as conf_file:
-                conf_file.write(NGINX_WIN_DEFAULT)
-
-        except IOError as e:
-            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Linux: {e}")
-
-    def is_nginx_default_config(self, conf_name='default'):
-        """
-        Verifica se o arquivo de configuração do NGINX no Linux corresponde à configuração padrão.
-        
-        Parâmetros:
-        -----------
-        - conf_name : str, opcional
-            - Nome do arquivo de configuração a ser verificado. Por padrão, é 'default'.
-            
-        Retorno:
-        --------
-        - bool
-            - Retorna True se o arquivo de configuração atual é o padrão, False caso contrário.
-        """        
-        return self.is_actual_Config_iquals_expected(NGINX_WIN_DEFAULT, os.path.join(nginx_controller.NGINX_CONF_PATH, conf_name))
-
-    def setup_nginx(self, directives=DEFAULT_DIRECTIVES_EX1, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
-        """
-        Configura o servidor NGINX no Linux com diretivas específicas, substituindo ou atualizando a configuração existente.
-        
-        Parâmetros:
-        -----------
-        - directives : dict
-            - Dicionário contendo as diretivas de configuração do NGINX e seus respectivos valores.
-        - config_content : str
-            - Conteúdo de configuração para ser escrito no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a configuração devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """        
-        # MODIFY
-        # AQUI Estou setando o create, mas é necessario fazer a tratativa caso o usuario tenha configs no nginx
-
-        if not self.is_nginx_configured(directives):
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("\nConfigurando servidor de proxy reverso...")
-                
-            if nginx_controller.is_nginx_blank_config():
-                self.create_nginx_config(config_content)
-                
-            elif self.is_nginx_default_config():
-                self.create_nginx_config(config_content)
-            
-            elif not all(index is not None for index in self.find_tag_indices()):
-                self.create_nginx_config(config_content)
-                
-            else:
-                self.update_nginx_config(config_content)
-            
-            self.stop_nginx()
-            
-            if not noconsole or self.CONSOLE_OUT_ALL:
-                print("Servidor de proxy reverso configurado com sucesso.")
-        
-        self.start_nginx()
-
-    def update_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
-        """
-        Atualiza a configuração do servidor NGINX no Linux com novo conteúdo, mantendo configurações personalizadas existentes.
-        
-        Parâmetros:
-        -----------
-        - config_content : str
-            - Novo conteúdo de configuração para ser adicionado ou atualizado no arquivo nginx.conf.
-        - noconsole : bool, opcional
-            - Define se as mensagens de console durante a atualização devem ser suprimidas. Por padrão, é True.
-            
-        Retorno:
-        --------
-        - None
-        """        
-        format_init_spacement ='    # ==================== #\n'
-        format_end_spacement  ='    # =================== #\n'
-        start_index, end_index = self.find_tag_indices()
-
-        if start_index is not None and end_index is not None:
-            try:
-                with open(self.NGINX_CONF_PATH, 'r') as conf_file:
-                    content_lines = conf_file.readlines()
-
-                updated_content = content_lines[:start_index + 1] + [format_init_spacement] + ['\n'] + [config_content] + ['\n'*2] + [format_end_spacement] + content_lines[end_index:]
-                # Sobrescrever arquivo com novo conteúdo
-                with open(self.NGINX_CONF_PATH, 'w') as conf_file:
-                    conf_file.writelines(updated_content)
-
-                if not noconsole or self.CONSOLE_OUT_ALL:
-                    print(f"Configuração personalizada atualizada com sucesso no arquivo '{os.path.basename(self.NGINX_CONF_PATH)}'.")
-            except IOError as e:
-                print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}': {e}")
-        else:
-            print("As tags de início e fim da configuração personalizada não foram encontradas.")
-        
-    def find_tag_indices(self, tag_init='#  Nginx DMtools Init  #', tag_end='#  Nginx DMtools End  #'):
-        """
-        Localiza os índices de início e fim de uma configuração personalizada dentro do arquivo de configuração do NGINX no Linux.
-        
         Parâmetros:
         -----------
         - tag_init : str
             - Tag que marca o início da configuração personalizada.
         - tag_end : str
             - Tag que marca o fim da configuração personalizada.
-            
+
         Retorno:
         --------
         - tuple
-            - Retorna um par (start_index, end_index) representando os índices das tags de início e fim. Retorna (None, None) se alguma das tags não for encontrada.
+            - (start_index, end_index), com None no lugar de uma tag que não foi encontrada.
         """
         try:
-            with open(self.NGINX_CONF_PATH, 'r') as conf_file:
-                content_lines = conf_file.readlines()
-
-            start_index = None
-            end_index = None
-
-            # Encontrar índices das tags
-            for i, line in enumerate(content_lines):
-                if tag_init in line:
-                    start_index = i
-                elif tag_end in line:
-                    end_index = i
-                    break
-
-            return start_index, end_index
-        except IOError as e:
-            print(f"Erro ao procurar as tags no arquivo '{os.path.basename(self.NGINX_CONF_PATH)}': {e}")
+            content_lines = self._read_lines()
+        except OSError:
             return None, None
 
-    def check_nginx_config(self, directives={}):
+        start_index = None
+        end_index = None
+        for i, line in enumerate(content_lines):
+            if tag_init in line:
+                start_index = i
+            elif tag_end in line and start_index is not None:
+                end_index = i
+                break
+
+        return start_index, end_index
+
+    def update_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
         """
-        Verifica se as diretivas específicas estão presentes e corretamente configuradas no arquivo de configuração do NGINX no Linux.
-        
+        Substitui o conteúdo entre as tags do dmtoolbox, mantendo o restante do arquivo intacto.
+
+        Parâmetros:
+        -----------
+        - config_content : str
+            - Novo conteúdo de configuração.
+        - noconsole : bool, opcional
+            - Define se as mensagens de console devem ser suprimidas. Por padrão, é True.
+
+        Retorno:
+        --------
+        - bool
+            - True se a configuração foi atualizada, False caso contrário.
+        """
+        start_index, end_index = self.find_tag_indices()
+        if start_index is None or end_index is None:
+            print("As tags de início e fim da configuração personalizada não foram encontradas.")
+            return False
+
+        try:
+            lines = self._read_lines()
+
+            # Inclui as linhas decorativas que envolvem as tags
+            if start_index > 0 and self._is_spacer(lines[start_index - 1]):
+                start_index -= 1
+            if end_index + 1 < len(lines) and self._is_spacer(lines[end_index + 1]):
+                end_index += 1
+
+            self._write_lines(lines[:start_index] + self._tagged_block(config_content) + lines[end_index + 1:])
+
+            if self._verbose(noconsole):
+                print(f"Configuração personalizada atualizada com sucesso no arquivo '{os.path.basename(self.NGINX_CONF_PATH)}'.")
+            return True
+        except OSError as e:
+            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}': {e}")
+            return False
+
+    def check_nginx_config(self, directives=None):
+        """
+        Verifica se as diretivas específicas estão presentes e corretamente configuradas
+        dentro do bloco do dmtoolbox no arquivo de configuração.
+
         Parâmetros:
         -----------
         - directives : dict
-            - Dicionário das diretivas de configuração para verificar, com suas respectivas regras de validação ou valores esperados.
-            
+            - Diretivas a verificar, com o valor esperado ou uma função de validação.
+
         Retorno:
         --------
         - dict
-            - Dicionário com os resultados das verificações para cada diretiva, indicando True para configurações corretas e False para incorretas.
-        """        
-        nginx_conf_path = self.NGINX_CONF_PATH
-        
-        # Retorna um dicionário com os resultados das verificações para cada diretiva
+            - Resultado por diretiva: True para configurações corretas e False para incorretas.
+        """
+        directives = directives or {}
         directive_results = {directive: False for directive in directives}
-        
-        if not os.path.exists(nginx_conf_path):
-            print(f"O arquivo de configuração '{nginx_conf_path}' não foi encontrado.")
+
+        if not os.path.exists(self.NGINX_CONF_PATH):
+            print(f"O arquivo de configuração '{self.NGINX_CONF_PATH}' não foi encontrado.")
             return directive_results
-        
-        start_checking = False  # Flag para começar a verificar após encontrar a seção IP Redefiner
 
+        start_checking = False
         try:
-            with open(nginx_conf_path, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    
-                    # Verifica se chegou na seção IP Redefiner
-                    if '#  Nginx DMtools Init  #' in line:
-                        start_checking = True
-                        continue  # Pula para a próxima iteração para não processar a linha da seção
-                    
-                    if start_checking:
-                        for directive, expected_value in directives.items():
-                            if directive in line:
-                                # Extrai o argumento da linha que contém a diretiva
-                                match = re.search(rf'{directive}\s+([^;]+)', line)
-                                if match:
-                                    argument = match.group(1)
-                                    # Verifica se o valor esperado é uma função de validação
-                                    if callable(expected_value):
-                                        directive_results[directive] = expected_value(argument)
-                                    else:
-                                        # Compara o argumento extraído com o valor esperado
-                                        directive_results[directive] = (argument == expected_value)
-                                        
-                    if '#  Nginx DMtools End  #' in line:
-                        break
+            for line in self._read_lines():
+                line = line.strip()
 
-                    
-        except IOError as e:
+                if TAG_INIT in line:
+                    start_checking = True
+                    continue
+
+                if TAG_END in line:
+                    break
+
+                if start_checking:
+                    for directive, expected_value in directives.items():
+                        match = re.search(rf'(?:^|\s){re.escape(directive)}\s+([^;]+)', line)
+                        if match:
+                            argument = match.group(1).strip()
+                            if callable(expected_value):
+                                directive_results[directive] = bool(expected_value(argument))
+                            else:
+                                directive_results[directive] = (argument == expected_value)
+        except OSError as e:
             print(f"Erro ao ler o arquivo de configuração: {e}")
-        
+
         return directive_results
 
+    def setup_nginx(self, directives=DEFAULT_DIRECTIVES_EX1, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
+        """
+        Configura o servidor NGINX com diretivas específicas e o inicia.
 
-    
-    
+        Se as diretivas já estiverem configuradas, apenas garante que o NGINX está rodando.
+        Caso contrário, cria o bloco do dmtoolbox (ou atualiza o existente), reinicia o NGINX.
+
+        Parâmetros:
+        -----------
+        - directives : dict
+            - Diretivas esperadas na configuração e seus valores (ou funções de validação).
+        - config_content : str
+            - Conteúdo de configuração a ser escrito.
+        - noconsole : bool, opcional
+            - Define se as mensagens de console devem ser suprimidas. Por padrão, é True.
+        """
+        if not self.is_nginx_configured(directives):
+            if self._verbose(noconsole):
+                print("\nConfigurando servidor de proxy reverso...")
+
+            if (self.is_nginx_blank_config()
+                    or self.is_nginx_default_config()
+                    or None in self.find_tag_indices()):
+                self.create_nginx_config(config_content)
+            else:
+                self.update_nginx_config(config_content)
+
+            self.stop_nginx()
+
+            if self._verbose(noconsole):
+                print("Servidor de proxy reverso configurado com sucesso.")
+
+        self.start_nginx()
+
+    # ------------------------------------------------------------------ #
+    #  Operações específicas de cada sistema                              #
+    # ------------------------------------------------------------------ #
+
+    @abstractmethod
+    def start_nginx(self, noconsole=True):
+        """Inicia o servidor NGINX."""
+
+    @abstractmethod
+    def stop_nginx(self, noconsole=True):
+        """Para o servidor NGINX."""
+
+    @abstractmethod
+    def is_nginx_running(self):
+        """Retorna True se o NGINX estiver em execução."""
+
+    @abstractmethod
+    def create_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
+        """Escreve o bloco de configuração do dmtoolbox no arquivo de configuração."""
+
+    @abstractmethod
+    def create_default_nginx_config(self):
+        """Cria a configuração padrão do NGINX para o sistema."""
+
+    @abstractmethod
+    def is_nginx_default_config(self):
+        """Retorna True se o arquivo de configuração for o padrão do sistema."""
+
+
+class WindowsNginxController(NginxController):
+    """
+    Controlador do NGINX no Windows.
+
+    Espera o NGINX 1.24.0 em %USERPROFILE%\\AppData\\LocalLow\\nginx-1.24.0. Para usar outra pasta,
+    altere NGINX_ROOT_PATH e NGINX_CONF_PATH na instância ou na classe.
+    """
+    NGINX_ROOT_PATH = os.path.join(os.environ.get('USERPROFILE', os.path.expanduser('~')),
+                                   'AppData', 'LocalLow', 'nginx-1.24.0')
+    NGINX_CONF_PATH = os.path.join(NGINX_ROOT_PATH, 'conf', 'nginx.conf')
+
+    def start_nginx(self, noconsole=True):
+        """
+        Inicia o servidor NGINX no Windows. Se o servidor já estiver rodando, não faz nada.
+
+        Retorno:
+        --------
+        - bool ou None
+            - True se o NGINX foi iniciado, False em caso de falha, None se já estava rodando.
+        """
+        if self.is_nginx_running():
+            return None
+
+        if self._verbose(noconsole):
+            print("Iniciando servidor de proxy reverso...")
+
+        nginx_exe_path = os.path.join(self.NGINX_ROOT_PATH, 'nginx.exe')
+        try:
+            subprocess.Popen([nginx_exe_path], cwd=self.NGINX_ROOT_PATH)
+            if self._verbose(noconsole):
+                print("Servidor de proxy reverso iniciado com sucesso.")
+            return True
+        except OSError as e:
+            if self._verbose(noconsole):
+                print(f"Erro ao iniciar o Nginx: {e}")
+            return False
+
+    def stop_nginx(self, noconsole=True):
+        """
+        Para o servidor NGINX no Windows.
+        """
+        if not self.is_nginx_running():
+            if self._verbose(noconsole):
+                print("Nginx não está rodando.")
+            return
+
+        if self._verbose(noconsole):
+            print("Encerrando servidor de proxy reverso...")
+
+        try:
+            subprocess.run(['taskkill', '/F', '/IM', 'nginx.exe'], check=True, capture_output=True)
+            if self._verbose(noconsole):
+                print("Servidor de proxy reverso encerrado com sucesso")
+        except (subprocess.CalledProcessError, OSError) as e:
+            if self._verbose(noconsole):
+                print(f"Erro ao encerrar o Nginx: {e}")
+
+    def is_nginx_running(self):
+        """
+        Verifica se o NGINX está rodando no Windows.
+        """
+        try:
+            output = subprocess.check_output(['tasklist', '/FI', 'IMAGENAME eq nginx.exe'], text=True)
+            return 'nginx.exe' in output.lower()
+        except (subprocess.CalledProcessError, OSError):
+            return False
+
+    def create_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True):
+        """
+        Insere o bloco do dmtoolbox no final do bloco 'http' do nginx.conf.
+        Se o arquivo estiver vazio ou não existir, cria antes a configuração padrão.
+
+        Parâmetros:
+        -----------
+        - config_content : str
+            - Conteúdo de configuração (normalmente um ou mais blocos 'server').
+        - noconsole : bool, opcional
+            - Define se as mensagens de console devem ser suprimidas. Por padrão, é True.
+        """
+        if self.is_nginx_blank_config():
+            self.create_default_nginx_config()
+
+        try:
+            content = self._read_lines()
+
+            http_block_end_index = None
+            for i in range(len(content) - 1, -1, -1):  # Procura de trás para frente
+                if '}' in content[i]:
+                    http_block_end_index = i
+                    break
+
+            if http_block_end_index is None:
+                print(f"Não foi encontrado um bloco 'http' em '{os.path.basename(self.NGINX_CONF_PATH)}'.")
+                return
+
+            new_content = (content[:http_block_end_index]
+                           + self._tagged_block(config_content)
+                           + ['\n']
+                           + content[http_block_end_index:])
+            self._write_lines(new_content)
+
+            if self._verbose(noconsole):
+                print(f"Configuração personalizada adicionada com sucesso ao arquivo '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows.")
+        except OSError as e:
+            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows: {e}")
+
+    def create_default_nginx_config(self):
+        """
+        Escreve o nginx.conf padrão do NGINX para Windows.
+        """
+        try:
+            self._write_lines([NGINX_WIN_DEFAULT])
+        except OSError as e:
+            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Windows: {e}")
+
+    def is_nginx_default_config(self):
+        """
+        Verifica se o nginx.conf corresponde à configuração padrão.
+        """
+        return self.is_actual_config_equals_expected(NGINX_WIN_DEFAULT, self.NGINX_CONF_PATH)
+
+
+class LinuxNginxController(NginxController):
+    """
+    Controlador do NGINX no Linux (usa systemctl).
+
+    Por padrão edita /etc/nginx/sites-available/default. Para usar outro arquivo, chame
+    set_conf_name('meusite') ou altere NGINX_CONF_PATH. Normalmente é preciso rodar como root.
+    """
+    NGINX_ROOT_PATH = '/etc/nginx'
+    NGINX_SITES_PATH = os.path.join(NGINX_ROOT_PATH, 'sites-available')
+    NGINX_CONF_PATH = os.path.join(NGINX_SITES_PATH, 'default')
+
+    def set_conf_name(self, conf_name):
+        """
+        Define qual arquivo de sites-available será editado.
+
+        Parâmetros:
+        -----------
+        - conf_name : str
+            - Nome do arquivo (por exemplo 'default' ou 'meusite').
+        """
+        self.NGINX_CONF_PATH = os.path.join(self.NGINX_SITES_PATH, conf_name)
+
+    def _systemctl(self, action, noconsole, success_msg, error_msg):
+        try:
+            subprocess.run(['systemctl', action, 'nginx'], check=True)
+            if self._verbose(noconsole):
+                print(success_msg)
+        except (subprocess.CalledProcessError, OSError) as e:
+            if self._verbose(noconsole):
+                print(f"{error_msg}: {e}")
+
+    def start_nginx(self, noconsole=True):
+        """
+        Inicia o servidor NGINX utilizando o systemctl.
+        """
+        if self.is_nginx_running():
+            return
+        if self._verbose(noconsole):
+            print("Iniciando servidor de proxy reverso...")
+        self._systemctl('start', noconsole, "Servidor de proxy reverso iniciado com sucesso.", "Erro ao iniciar o Nginx")
+
+    def stop_nginx(self, noconsole=True):
+        """
+        Para o servidor NGINX utilizando o systemctl.
+        """
+        if not self.is_nginx_running():
+            if self._verbose(noconsole):
+                print("Nginx não está rodando.")
+            return
+        if self._verbose(noconsole):
+            print("Encerrando servidor de proxy reverso...")
+        self._systemctl('stop', noconsole, "Servidor de proxy reverso encerrado com sucesso", "Erro ao encerrar o Nginx")
+
+    def is_nginx_running(self):
+        """
+        Verifica se o servidor NGINX está em execução.
+        """
+        try:
+            return subprocess.run(['pgrep', '-x', 'nginx'], capture_output=True).returncode == 0
+        except OSError:
+            return False
+
+    def create_nginx_config(self, config_content=DEFAULT_NGINX_CONTENT_EX1, noconsole=True, conf_name=None):
+        """
+        Escreve o arquivo de sites-available apenas com o bloco do dmtoolbox.
+        Atenção: o conteúdo anterior do arquivo é substituído.
+
+        Parâmetros:
+        -----------
+        - config_content : str
+            - Conteúdo de configuração (normalmente um ou mais blocos 'server').
+        - noconsole : bool, opcional
+            - Define se as mensagens de console devem ser suprimidas. Por padrão, é True.
+        - conf_name : str, opcional
+            - Se informado, troca o arquivo editado antes de escrever (veja set_conf_name).
+        """
+        if conf_name:
+            self.set_conf_name(conf_name)
+        try:
+            self._write_lines(self._tagged_block(config_content))
+            if self._verbose(noconsole):
+                print(f"Configuração personalizada adicionada com sucesso ao arquivo '{os.path.basename(self.NGINX_CONF_PATH)}' no Linux.")
+        except OSError as e:
+            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Linux: {e}")
+
+    def create_default_nginx_config(self):
+        """
+        Cria um arquivo de configuração vazio em sites-available.
+        """
+        try:
+            self._write_lines([])
+        except OSError as e:
+            print(f"Erro ao modificar a configuração '{os.path.basename(self.NGINX_CONF_PATH)}' no Linux: {e}")
+
+    def is_nginx_default_config(self):
+        """
+        No Linux, o arquivo é considerado "padrão" quando ainda não contém o bloco do dmtoolbox.
+        """
+        return None in self.find_tag_indices()
+
+
 if platform.system() == 'Windows':
     nginx_controller = WindowsNginxController()
 else:
     nginx_controller = LinuxNginxController()
 
 
-
 if __name__ == '__main__':
-    # nginx_controller.setup_nginx(DEFAULT_DIRECTIVES_IP, DEFAULT_NGINX_CONTENT_IP)
     pass

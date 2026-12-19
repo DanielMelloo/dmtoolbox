@@ -1,15 +1,10 @@
-from colorama import Fore, Style, init
+import platform
 import random
+import shutil
+import socket
 import subprocess
 
-# import json
-# import os
-
-# if __package__ is None or __package__ == '':
-#     from dmtoolbox.osFuncs import *
-# else:
-#     from .osFuncs import *
-
+from colorama import Fore, Style, just_fix_windows_console
 
 
 # Functions
@@ -29,14 +24,61 @@ PREFERRED_PORTS = [
     49800,
     49900,
     50100,
-    50200 
+    50200
 ]
 
 AVAILABLE_PORT = PREFERRED_PORTS[0]
 
 DEFAULT_HOSTNAME = 'teste_de_aplicação'
 
-init() 
+# Faixa de portas dinâmicas/privadas (IANA)
+DYNAMIC_PORT_RANGE = range(49152, 65536)
+
+
+def _can_bind(port, host='127.0.0.1'):
+    """
+    Tenta abrir (bind) a porta no host informado. Retorna True se a porta estiver livre.
+    """
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as sock:
+        if platform.system() != 'Windows':
+            # Em sistemas POSIX, ignora conexões em TIME_WAIT. No Windows esta opção
+            # permitiria "roubar" uma porta em uso, por isso não é usada lá.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _process_names_using_port(port):
+    """
+    Retorna os nomes (em minúsculas) dos processos que estão escutando na porta.
+    Retorna uma lista vazia se não for possível descobrir.
+    """
+    names = []
+    try:
+        if platform.system() == 'Windows':
+            netstat = subprocess.run(['netstat', '-aon'], capture_output=True, text=True)
+            pids = set()
+            for line in netstat.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[1].endswith(f':{port}'):
+                    pids.add(parts[-1])
+            for pid in pids:
+                tasklist = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
+                                          capture_output=True, text=True)
+                for line in tasklist.stdout.splitlines():
+                    if line.startswith('"'):
+                        names.append(line.split('","')[0].strip('"').lower())
+        elif shutil.which('lsof'):
+            lsof = subprocess.run(['lsof', '-nP', f'-iTCP:{port}', '-sTCP:LISTEN', '-Fc'],
+                                  capture_output=True, text=True)
+            names = [line[1:].lower() for line in lsof.stdout.splitlines() if line.startswith('c')]
+    except OSError:
+        pass
+    return names
 
 
 def check_port_availability(port, host='127.0.0.1', hostname=DEFAULT_HOSTNAME):
@@ -49,11 +91,14 @@ def check_port_availability(port, host='127.0.0.1', hostname=DEFAULT_HOSTNAME):
         - O número da porta a ser verificado.
     - host: str (opcional, padrão='127.0.0.1')
         - O endereço IP do host onde a porta será verificada.
+    - hostname: str (opcional, padrão='teste_de_aplicação')
+        - Nome do processo da aplicação. Se a porta estiver ocupada por ele (ou pelo nginx),
+          ela é considerada disponível para uso.
 
     Retorno:
     --------
     - bool
-        - True se a porta estiver disponível, False caso contrário.
+        - True se a porta estiver livre ou ocupada pelo nginx/hostname, False caso contrário.
 
     Exemplo:
     --------
@@ -64,34 +109,22 @@ def check_port_availability(port, host='127.0.0.1', hostname=DEFAULT_HOSTNAME):
 
     Nota:
     -----
-    Este método verifica a disponibilidade de uma porta específica em um host. 
-    Ele primeiro encontra o PID usando a porta especificada, e então verifica se o processo associado a esse PID é 'nginx' ou o hostname
-    indicado.
-    Esta função depende do comando 'netstat' no Windows para verificar o estado das portas.
-    É importante observar que a disponibilidade da porta pode mudar instantaneamente após a verificação,
-    especialmente em ambientes de rede dinâmica.
+    A verificação tenta abrir a porta diretamente (funciona em qualquer sistema operacional).
+    Se a porta estiver ocupada, identifica o processo dono usando 'netstat'/'tasklist' no Windows
+    ou 'lsof' no Linux/macOS (quando disponível).
+    A disponibilidade da porta pode mudar logo após a verificação.
     """
+    if _can_bind(port, host):
+        return True
 
-    command_find_pid = f'netstat -aon | findstr /R /C:"{host}:{port}"'
-    result_find_pid = subprocess.run(command_find_pid, capture_output=True, text=True, shell=True)
+    hostname = (hostname or '').lower()
+    for name in _process_names_using_port(port):
+        if 'nginx' in name or (hostname and hostname in name):
+            return True
 
-    if result_find_pid.stdout:
-        lines = result_find_pid.stdout.strip().split('\n')
-        for line in lines:
-            parts = line.strip().split()
-            if len(parts) > 4 and parts[1] == f'{host}:{port}':
-                pid = parts[-1]
-                command_find_process = f'tasklist /FI "PID eq {pid}"'
-                result_find_process = subprocess.run(command_find_process, capture_output=True, text=True, shell=True)
-                
-                if "nginx" in result_find_process.stdout.lower() or hostname in result_find_process.stdout.lower():
-                    return True
-                
-        return False
-    else:
-        
-        return True   
-    
+    return False
+
+
 def find_available_ports(start_port, end_port, host='127.0.0.1', hostname=DEFAULT_HOSTNAME):
     """
     Encontra portas disponíveis em um dado range.
@@ -101,11 +134,11 @@ def find_available_ports(start_port, end_port, host='127.0.0.1', hostname=DEFAUL
     - start_port: int
         - Início do intervalo de portas a ser verificado.
     - end_port: int
-        - Fim do intervalo de portas a ser verificado.
+        - Fim do intervalo de portas a ser verificado (inclusivo).
     - host: str (opcional, padrão='127.0.0.1')
         - Endereço IP para verificar a disponibilidade das portas.
     - hostname: str (opcional, padrão='teste_de_aplicação')
-        - Nome do host para verificar a disponibilidade das portas.
+        - Nome do processo da aplicação (veja check_port_availability).
 
     Retorno:
     --------
@@ -116,19 +149,12 @@ def find_available_ports(start_port, end_port, host='127.0.0.1', hostname=DEFAUL
     --------
     >>> find_available_ports(49152, 49155)
     [49152, 49153, 49154]
-
-    Nota:
-    -----
-    Esta função verifica a disponibilidade de portas em um intervalo específico.
-    Retorna uma lista das portas disponíveis dentro do intervalo especificado.
     """
-    available_ports = []
-    for port in range(start_port, end_port + 1):
-        if check_port_availability(port, host, hostname):
-            available_ports.append(port)
-    return available_ports
+    return [port for port in range(start_port, end_port + 1)
+            if check_port_availability(port, host, hostname)]
 
-def find_port_internal(preferred_ports=PREFERRED_PORTS, hostname=DEFAULT_HOSTNAME):
+
+def find_port_internal(preferred_ports=PREFERRED_PORTS, hostname=DEFAULT_HOSTNAME, host='127.0.0.1'):
     """
     Encontra uma porta disponível, tentando as portas preferidas primeiro.
 
@@ -137,7 +163,9 @@ def find_port_internal(preferred_ports=PREFERRED_PORTS, hostname=DEFAULT_HOSTNAM
     - preferred_ports: list (opcional, padrão=PREFERRED_PORTS)
         - Lista de portas preferidas a serem verificadas primeiro.
     - hostname: str (opcional, padrão='teste_de_aplicação')
-        - Nome do host para verificar a disponibilidade das portas.
+        - Nome do processo da aplicação (veja check_port_availability).
+    - host: str (opcional, padrão='127.0.0.1')
+        - Endereço IP para verificar a disponibilidade das portas.
 
     Retorno:
     --------
@@ -146,42 +174,28 @@ def find_port_internal(preferred_ports=PREFERRED_PORTS, hostname=DEFAULT_HOSTNAM
 
     Levanta:
     --------
-    - Exception
+    - RuntimeError
         - Se não for possível encontrar uma porta disponível.
-
-    Exemplo:
-    --------
-    >>> find_port_internal()
-    49200
 
     Nota:
     -----
-    Esta função tenta encontrar uma porta disponível, primeiro verificando as portas preferidas,
-    depois portas aleatórias no intervalo de 49152 a 65536 e finalmente todas as portas nesse intervalo, se necessário.
+    Verifica primeiro as portas preferidas, depois 100 portas aleatórias no intervalo
+    49152-65535 e, por fim, todas as portas desse intervalo.
     """
-    # Etapa 1: Verificar portas pré-definidas
     for port in preferred_ports:
-        if check_port_availability(port, hostname=hostname):
+        if check_port_availability(port, host, hostname):
             return port
 
-    # Etapa 2: Testar 100 portas aleatórias
-    try:
-        random_ports = random.sample(range(49152, 65536), 100)
-    except ValueError:
-        # Caso a geração de portas aleatórias falhe devido ao range ser pequeno
-        random_ports = range(49152, 65536)
-    
-    for port in random_ports:
-        if check_port_availability(port, hostname=hostname):
+    for port in random.sample(DYNAMIC_PORT_RANGE, 100):
+        if check_port_availability(port, host, hostname):
             return port
 
-    # Etapa 3: Testar todas as portas no intervalo, se necessário
-    for port in range(49152, 65536):
-        if check_port_availability(port, hostname=hostname):
+    for port in DYNAMIC_PORT_RANGE:
+        if check_port_availability(port, host, hostname):
             return port
 
-    # Se nenhuma porta disponível for encontrada, lança uma exceção personalizada
-    raise Exception("Não foi possível encontrar uma porta disponível. Verifique a configuração da rede.")
+    raise RuntimeError("Não foi possível encontrar uma porta disponível. Verifique a configuração da rede.")
+
 
 def find_port(hostname=DEFAULT_HOSTNAME):
     """
@@ -190,56 +204,20 @@ def find_port(hostname=DEFAULT_HOSTNAME):
     Parâmetros:
     -----------
     - hostname: str (opcional, padrão='teste_de_aplicação')
-        - Nome do host para verificar a disponibilidade das portas.
+        - Nome do processo da aplicação (veja check_port_availability).
 
-    Nota:
-    -----
-    Esta função tenta encontrar uma porta disponível, utilizando as portas preferidas definidas.
-    Se não for possível encontrar uma porta disponível, uma mensagem de erro será exibida em vermelho.
+    Retorno:
+    --------
+    - int ou None
+        - A porta encontrada, ou None se nenhuma estiver disponível (o erro é exibido em vermelho).
     """
     try:
-        return find_port_internal(hostname)
-    except Exception as e:
+        return find_port_internal(hostname=hostname)
+    except RuntimeError as e:
+        just_fix_windows_console()
         print(Fore.RED + f"Erro: {e}" + Style.RESET_ALL)
+        return None
 
-    
-# def setup_available_port():
-#     global METADATA
-#     metadata_file = METADATA
-#     metadata = {}
-
-#     # Verifica se o arquivo METADATA já existe e lê seu conteúdo
-#     if os.path.exists(metadata_file):
-#         with open(metadata_file, 'r') as file:
-#             try:
-#                 metadata = json.load(file)
-#             except json.JSONDecodeError:
-#                 metadata = {}
-
-#     # Verifica se 'AVAILABLE_PORT' está em 'metadata'
-#     if 'AVAILABLE_PORT' in metadata:
-#         if check_port_availability(metadata['AVAILABLE_PORT']):
-#             # A porta armazenada está disponível
-#             return metadata['AVAILABLE_PORT']
-#         else:
-#             # A porta armazenada não está disponível, encontra uma nova
-#             new_port = find_port()
-#     else:
-#         # 'AVAILABLE_PORT' não está em 'metadata', encontra uma nova
-#         new_port = find_port()
-
-#     # Atualiza 'metadata' com a nova porta disponível e salva no arquivo
-#     metadata['AVAILABLE_PORT'] = new_port
-    
-#     if not os.path.exists(metadata_file):
-#         create_appdata()
-    
-#     with open(metadata_file, 'w') as file:
-#         json.dump(metadata, file, indent=4)
-    
-#     return new_port
-
-# TODO Ajeitar a função para dar imput na porta para o nginx e para o servidor flask
 
 def setup_available_port(hostname=DEFAULT_HOSTNAME):
     """
@@ -248,22 +226,15 @@ def setup_available_port(hostname=DEFAULT_HOSTNAME):
     Parâmetros:
     -----------
     - hostname: str (opcional, padrão='teste_de_aplicação')
-        - Nome do host para verificar a disponibilidade das portas.
+        - Nome do processo da aplicação (veja check_port_availability).
 
     Retorno:
     --------
     - int
         - A porta disponível configurada.
-
-    Nota:
-    -----
-    Esta função configura uma porta disponível, utilizando as portas preferidas definidas.
     """
     return find_port_internal(PREFERRED_PORTS, hostname)
 
 
 if __name__ == '__main__':
     pass
-
-
-

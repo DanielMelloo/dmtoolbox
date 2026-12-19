@@ -25,6 +25,9 @@ __all__ += ['DIR_PATH', 'PKG_DEPENDENCIES']
 
 PKG_DEPENDENCIES = ['pandas', 'openpyxl', 'jinja2', 'numpy', 'prettytable', 'colorama', 'pyinstaller']
 
+# Pacotes cujo nome de importação é diferente do nome no pip
+_IMPORT_NAMES = {'pyinstaller': 'PyInstaller'}
+
 
 def get_script_directory():
     """
@@ -34,15 +37,19 @@ def get_script_directory():
     Retorno:
     --------
     - str
-        - O caminho completo do diretório do script atual.
+        - O caminho completo do diretório do script principal (o que foi executado).
+          Em sessões interativas, sem script, retorna o diretório de trabalho atual.
     """
     if getattr(sys, 'frozen', False):
         # Caminho do executável quando o script é empacotado pelo PyInstaller.
-        script_directory = os.path.dirname(sys.executable)
-    else:
-        # Caminho normal quando o script é executado como um script Python.
-        script_directory = os.path.dirname(os.path.abspath(__file__))
-    return script_directory
+        return os.path.dirname(sys.executable)
+
+    main_module = sys.modules.get('__main__')
+    main_file = getattr(main_module, '__file__', None)
+    if main_file:
+        return os.path.dirname(os.path.abspath(main_file))
+
+    return os.getcwd()
 
 DIR_PATH = get_script_directory()
 
@@ -98,8 +105,8 @@ def is_admin():
     
     if os_name == 'Windows':
         try:
-            return ctypes.windll.shell32.IsUserAnAdmin()
-        except:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except (AttributeError, OSError):
             return False
     else:  # Isso cobrirá Linux, Darwin (macOS) e outras variantes Unix
         try:
@@ -120,7 +127,7 @@ def raise_admin():
         os_name = platform.system()
         if os_name == 'Windows':
             # Solicita elevação de privilégios e reinicia o script no Windows
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, ' '.join(f'"{arg}"' for arg in sys.argv), None, 1)
+            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, subprocess.list2cmdline(sys.argv), None, 1)
             sys.exit(0)
         else:
             # Para sistemas não Windows, instrui o usuário a reiniciar o script com privilégios elevados
@@ -166,17 +173,9 @@ def write_file(new_file_content, file_path, overwrite=True):
     Esta função escreve ou anexa o conteúdo fornecido no arquivo especificado.
     """
    
-    if overwrite:    
-        with open(file_path, 'w', encoding='utf-8') as file:  # Adiciona 'encoding="utf-8"'
-            file.write(new_file_content)
-    else: 
-        with open(file_path, 'r', encoding='utf-8') as file:
-            file_content = file.read()
-            
-        file_content += new_file_content
-        
-        with open(file_path, 'w', encoding='utf-8') as file:  # Adiciona 'encoding="utf-8"'
-            file.write(file_content)
+    mode = 'w' if overwrite else 'a'
+    with open(file_path, mode, encoding='utf-8') as file:
+        file.write(new_file_content)
 
 def copy_file(origin, destination, new_filename=None):
     """
@@ -195,13 +194,6 @@ def copy_file(origin, destination, new_filename=None):
     -----
     Esta função copia o arquivo especificado de 'origin' para 'destination',
     permitindo a mudança do nome do arquivo no destino.
-    """
-    """
-    Copia um arquivo de 'origin' para 'destination', permitindo a mudança do nome do arquivo de destino.
-
-    :param origin: O caminho completo do arquivo de origem.
-    :param destination: O diretório de destino para o arquivo.
-    :param new_filename: Novo nome para o arquivo no destino (opcional).
     """
     try:
         # Certifica-se de que o diretório de destino existe, cria se necessário
@@ -223,7 +215,7 @@ def copy_file(origin, destination, new_filename=None):
     except Exception as e:
         print(f"Erro ao copiar o arquivo: {e}")
 
-def verify_dependencies(dependencies=[], to_verify=''):
+def verify_dependencies(dependencies=None, to_verify=''):
     """
     Verifica se os módulos Python necessários estão instalados.
 
@@ -242,18 +234,18 @@ def verify_dependencies(dependencies=[], to_verify=''):
     """
     
     if to_verify == '':
-        required_modules = dependencies
+        required_modules = dependencies or []
     elif to_verify == 'pkg':
         required_modules = PKG_DEPENDENCIES
     else:
-        print('Comando não reconhecido, verifique o arguemento "to_verify"')
+        print('Comando não reconhecido, verifique o argumento "to_verify"')
         return None
     
     
     
     for mod in required_modules:
         try:
-            __import__(mod)
+            __import__(_IMPORT_NAMES.get(mod, mod))
         except ModuleNotFoundError:
             print(f'\nErro: O módulo "{mod}" é necessário mas não foi encontrado.')
             print(f'Por favor, instale o "{mod}" executando: pip install {mod}\n')
@@ -272,6 +264,11 @@ def run_command(command):
     Nota:
     -----
     Esta função executa o comando especificado no shell e imprime a saída ou o erro resultante.
+
+    Retorno:
+    --------
+    - subprocess.CompletedProcess ou None
+        - O resultado do comando (com stdout, stderr e returncode), ou None se não foi possível executá-lo.
     """
     try:
         # Executa o comando e captura a saída (stdout) e o erro (stderr)
@@ -284,8 +281,10 @@ def run_command(command):
         else:
             print("Erro ao executar o comando:")
             print(result.stderr)
+        return result
     except Exception as e:
         print(f"Ocorreu um erro ao executar o comando: {e}")
+        return None
 
 if __name__ == '__main__':
     pass
